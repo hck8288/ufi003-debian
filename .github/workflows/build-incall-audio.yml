@@ -1,0 +1,50 @@
+name: Build UFI003 in-call audio modules
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Viper-Boss/AirSimHub
+          ref: ea019485e5d890a96acae357c52b94c746de837f
+          persist-credentials: false
+      - name: Fetch and verify the matching KyonLi kernel inputs
+        run: |
+          release=https://github.com/KyonLi/ufi003-kernel/releases/download/6.12.49-1
+          curl --fail --location --retry 3 "$release/linux-headers-6.12.49-msm8916-g93a71ee9468d_6.12.49-g93a71ee9468d-1_arm64.deb" -o headers.deb
+          curl --fail --location --retry 3 "$release/linux-upstream_6.12.49-g93a71ee9468d.orig.tar.gz" -o source.tar.gz
+          sha256sum --check <<'SUMS'
+          271b5fe8ebab55b4e962ad0bc4b37b7e10c37fd4ef91e7ab5a0b99a43a761f0d  headers.deb
+          b252cc0e2f9ada0eca126b1df3cfca71a813ac0cc97db5e2a83b4f0260908a60  source.tar.gz
+          SUMS
+          mkdir source
+          tar -xzf source.tar.gz -C source --wildcards '*/sound/soc/qcom/*'
+          sudo dpkg-deb -x headers.deb /
+      - name: Build and identify the ARM64 in-call audio modules
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex libelf-dev kmod
+          src=$(find source -type d -path '*/sound/soc/qcom' -print -quit)
+          test -n "$src"
+          KERNEL=6.12.49-msm8916-g93a71ee9468d
+          bash kernel/audio/build-modules.sh "$src" "/usr/src/linux-headers-$KERNEL"
+          mkdir artifact
+          cp kernel/audio/modules.rebuilt/*.ko artifact/
+          cd artifact
+          test -f q6voice.ko
+          test -f snd-soc-apq8016-sbc.ko
+          for module in *.ko; do
+            readelf -h "$module" | grep -F AArch64
+            test "$(modinfo -F vermagic "$module" | cut -d ' ' -f 1)" = "$KERNEL"
+          done
+          sha256sum *.ko > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ufi003-incall-audio-6.12.49-arm64
+          path: artifact/
+          if-no-files-found: error
