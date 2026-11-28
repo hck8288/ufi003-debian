@@ -1,0 +1,30 @@
+name: Build UFI003 Debian test image
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap rsync qemu-user-static binfmt-support android-sdk-libsparse-utils
+      - name: Build arm64 root filesystem
+        working-directory: rootfs
+        run: sudo bash -e ./build.sh
+      - name: Package boot and root filesystem
+        run: |
+          mkdir artifact
+          cp kernel/boot.img artifact/
+          xz -1 -T2 -c rootfs/rootfs.img > artifact/rootfs.img.xz
+          cd artifact
+          sha256sum boot.img rootfs.img.xz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ufi003-debian-arm64
+          path: artifact/
+          if-no-files-found: error
